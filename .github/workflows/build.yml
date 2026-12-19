@@ -40,6 +40,136 @@ jobs:
           }
           GRADLE
 
+      - name: Patch app to work without backend (direct OpenRouter key)
+        run: |
+          D="$PROJECT_DIR/app/src/main/java/com/sinhalaai/promax"
+          cat > "$D/BackendClient.kt" << 'KT'
+          package com.sinhalaai.promax
+
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.withContext
+          import okhttp3.MediaType.Companion.toMediaType
+          import okhttp3.OkHttpClient
+          import okhttp3.Request
+          import okhttp3.RequestBody.Companion.toRequestBody
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.util.concurrent.TimeUnit
+
+          private val apiHttp = OkHttpClient.Builder()
+              .connectTimeout(20, TimeUnit.SECONDS)
+              .readTimeout(90, TimeUnit.SECONDS)
+              .callTimeout(100, TimeUnit.SECONDS)
+              .build()
+
+          suspend fun sendToBackend(
+              backendUrl: String,
+              persona: String,
+              history: List<Message>
+          ): String = withContext(Dispatchers.IO) {
+              val value = backendUrl.trim().trimEnd('/')
+              if (value.isBlank()) {
+                  return@withContext "Settings තුළ OpenRouter API key එක ඇතුළත් කරන්න."
+              }
+              val json = "application/json".toMediaType()
+              try {
+                  val items = JSONArray()
+                  val direct = !value.startsWith("https://")
+                  if (direct) {
+                      items.put(JSONObject().put("role", "system").put("content", persona))
+                  }
+                  history.takeLast(24).forEach { m ->
+                      if (m.role == "user" || m.role == "assistant") {
+                          items.put(JSONObject().put("role", m.role).put("content", m.content))
+                      }
+                  }
+                  val request = if (direct) {
+                      val body = JSONObject()
+                          .put("model", "openrouter/free")
+                          .put("messages", items)
+                          .put("max_tokens", 1200)
+                          .toString().toRequestBody(json)
+                      Request.Builder()
+                          .url("https://openrouter.ai/api/v1/chat/completions")
+                          .header("Authorization", "Bearer " + value)
+                          .header("Content-Type", "application/json")
+                          .post(body).build()
+                  } else {
+                      val body = JSONObject()
+                          .put("system", persona)
+                          .put("messages", items)
+                          .toString().toRequestBody(json)
+                      Request.Builder()
+                          .url(value + "/v1/chat")
+                          .header("Content-Type", "application/json")
+                          .post(body).build()
+                  }
+                  apiHttp.newCall(request).execute().use { response ->
+                      val raw = response.body?.string().orEmpty()
+                      if (!response.isSuccessful) {
+                          val detail = runCatching {
+                              val o = JSONObject(raw)
+                              o.optJSONObject("error")?.optString("message") ?: o.optString("error")
+                          }.getOrNull()
+                          return@withContext "දෝෂය (" + response.code + "): " + (detail?.takeIf { it.isNotBlank() } ?: "නැවත උත්සාහ කරන්න.")
+                      }
+                      val o = JSONObject(raw)
+                      val reply = if (direct) {
+                          o.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty()
+                      } else o.optString("reply")
+                      reply.ifBlank { "පිළිතුරක් ලැබුණේ නැහැ." }
+                  }
+              } catch (e: Exception) {
+                  "සම්බන්ධතා දෝෂයක්: " + (e.localizedMessage ?: "නැවත උත්සාහ කරන්න.")
+              }
+          }
+          KT
+          sed -i 's|ඔයාගේ HTTPS Backend URL|OpenRouter API key (හෝ HTTPS Backend URL)|; s|https://your-api-domain.com|sk-or-v1-...|' "$D/MainActivity.kt"
+
+      - name: Add app icon
+        run: |
+          R="$PROJECT_DIR/app/src/main/res"
+          mkdir -p "$R/drawable" "$R/mipmap-anydpi-v26" "$R/mipmap-anydpi"
+
+          cat > "$R/drawable/ic_launcher_background.xml" << 'XML'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#5142B8" android:pathData="M0,0h108v108h-108z" />
+          </vector>
+          XML
+
+          cat > "$R/drawable/ic_launcher_foreground.xml" << 'XML'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#FFFFFF"
+                  android:pathData="M38,32h32a8,8 0 0 1 8,8v22a8,8 0 0 1 -8,8H52l-10,10v-10h-4a8,8 0 0 1 -8,-8V40a8,8 0 0 1 8,-8z" />
+              <path android:fillColor="#5142B8"
+                  android:pathData="M38,51a4,4 0 1 0 8,0a4,4 0 1 0 -8,0z" />
+              <path android:fillColor="#5142B8"
+                  android:pathData="M50,51a4,4 0 1 0 8,0a4,4 0 1 0 -8,0z" />
+              <path android:fillColor="#5142B8"
+                  android:pathData="M62,51a4,4 0 1 0 8,0a4,4 0 1 0 -8,0z" />
+          </vector>
+          XML
+
+          cat > "$R/mipmap-anydpi-v26/ic_launcher.xml" << 'XML'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          XML
+
+          cat > "$R/mipmap-anydpi/ic_launcher.xml" << 'XML'
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item android:drawable="@drawable/ic_launcher_background" />
+              <item android:drawable="@drawable/ic_launcher_foreground" />
+          </layer-list>
+          XML
+
+          sed -i 's|android:allowBackup="false"|android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"|' "$PROJECT_DIR/app/src/main/AndroidManifest.xml"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
