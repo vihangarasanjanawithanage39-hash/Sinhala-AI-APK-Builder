@@ -25,6 +25,21 @@ jobs:
           DIR=$(find project -name settings.gradle.kts -not -path "*/node_modules/*" -print -quit | xargs dirname)
           echo "PROJECT_DIR=$DIR" >> $GITHUB_ENV
 
+      - name: Patch JVM target to 17
+        run: |
+          cat >> "$PROJECT_DIR/app/build.gradle.kts" << 'GRADLE'
+
+          android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          kotlin {
+              jvmToolchain(17)
+          }
+          GRADLE
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
