@@ -1,3 +1,4 @@
+
 name: Sinhala AI APK Builder
 
 on:
@@ -17,7 +18,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -33,36 +34,27 @@ jobs:
       - name: Find Android Project
         run: |
           SETTINGS=$(find project -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
-
           if [ -z "$SETTINGS" ]; then
             echo "Android project not found"
             exit 1
           fi
-
           PROJECT_DIR=$(dirname "$SETTINGS")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Found: $PROJECT_DIR"
 
-      - name: Force Java and Kotlin JVM 17
+      - name: Create JVM 17 Fix
         run: |
-          cat > "$RUNNER_TEMP/force-jvm17.gradle" <<'EOF'8
-          import org.gradle.api.tasks.compile.JavaCompile
-
-          allprojects {
-              afterEvaluate {
-                  tasks.withType(JavaCompile).configureEach {
-                      sourceCompatibility = '17'
-                      targetCompatibility = '17'
-                  }
-
-                  tasks.configureEach { task ->
-                      if (task.hasProperty('kotlinOptions')) {
-                          task.kotlinOptions.jvmTarget = '17'
-                      }
-                  }
-              }
-          }
-          EOF
+          printf '%s\n' \
+            'allprojects {' \
+            '  tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach {' \
+            "    sourceCompatibility = '17'" \
+            "    targetCompatibility = '17'" \
+            '  }' \
+            '  tasks.configureEach { task ->' \
+            "    if (task.name.startsWith('compile') && task.name.endsWith('Kotlin')) {" \
+            "      task.kotlinOptions.jvmTarget = '17'" \
+            '    }' \
+            '  }' \
+            '}' > "$RUNNER_TEMP/force-jvm17.gradle"
 
       - name: Build APK
         run: |
